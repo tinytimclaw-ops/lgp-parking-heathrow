@@ -14,8 +14,83 @@ function defaultInFromOut(outDateStr) {
 
 let inDateManuallyChanged = false;
 
-// Simulated departures data (in real implementation, fetch from API)
-const generateDepartures = () => {
+// Real-time Heathrow departures using AviationStack API
+// Set your API key here (or leave empty for demo data)
+const AVIATIONSTACK_API_KEY = '';
+
+// Fetch real Heathrow departures
+async function fetchRealDepartures() {
+  if (!AVIATIONSTACK_API_KEY) {
+    console.log('No API key set, using demo data');
+    return null;
+  }
+
+  try {
+    const response = await fetch(
+      `https://api.aviationstack.com/v1/flights?dep_iata=LHR&flight_status=scheduled,active&limit=12&access_key=${AVIATIONSTACK_API_KEY}`
+    );
+
+    if (!response.ok) {
+      throw new Error(`API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    if (!data.data || data.data.length === 0) {
+      return null;
+    }
+
+    return data.data.map(flight => {
+      const depTime = flight.departure?.scheduled || flight.departure?.estimated;
+      const time = depTime ? new Date(depTime).toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Europe/London'
+      }) : '--:--';
+
+      // Extract destination city
+      const destination = flight.arrival?.airport ||
+                         flight.arrival?.iata ||
+                         'Unknown';
+
+      // Flight number
+      const flightNumber = flight.flight?.iata || flight.flight?.icao || 'N/A';
+
+      // Terminal (if available)
+      const terminal = flight.departure?.terminal || 'TBC';
+
+      // Status mapping
+      let statusClass = 'status-on-time';
+      let statusLabel = 'On Time';
+
+      if (flight.flight_status === 'active') {
+        statusClass = 'status-boarding';
+        statusLabel = 'Boarding';
+      } else if (flight.flight_status === 'landed' || flight.flight_status === 'diverted') {
+        statusClass = 'status-departed';
+        statusLabel = 'Departed';
+      } else if (flight.flight_status === 'cancelled' || flight.flight_status === 'delayed') {
+        statusClass = 'status-delayed';
+        statusLabel = flight.flight_status === 'cancelled' ? 'Cancelled' : 'Delayed';
+      }
+
+      return {
+        time,
+        destination,
+        flight: flightNumber,
+        terminal,
+        status: statusLabel,
+        statusClass
+      };
+    });
+  } catch (error) {
+    console.error('Error fetching real flight data:', error);
+    return null;
+  }
+}
+
+// Simulated departures data (fallback when API unavailable)
+const generateDemoDepartures = () => {
   const destinations = [
     'New York JFK', 'Dubai', 'Los Angeles', 'Singapore', 'Hong Kong',
     'Paris CDG', 'Amsterdam', 'Frankfurt', 'Madrid', 'Rome',
@@ -59,9 +134,15 @@ const generateDepartures = () => {
 };
 
 // Render departures board
-function renderDepartures() {
+async function renderDepartures() {
   const departuresBody = document.getElementById('departuresBody');
-  const flights = generateDepartures();
+
+  // Try to fetch real data first, fall back to demo data
+  let flights = await fetchRealDepartures();
+
+  if (!flights || flights.length === 0) {
+    flights = generateDemoDepartures();
+  }
 
   departuresBody.innerHTML = flights.map(flight => `
     <div class="board-row">
@@ -74,10 +155,10 @@ function renderDepartures() {
   `).join('');
 }
 
-// Update departures every 30 seconds
+// Update departures every 2 minutes (API rate limit friendly)
 function startDeparturesUpdate() {
   renderDepartures();
-  setInterval(renderDepartures, 30000);
+  setInterval(renderDepartures, 120000); // 2 minutes
 }
 
 // Initialize
